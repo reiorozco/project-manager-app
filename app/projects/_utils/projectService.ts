@@ -38,7 +38,11 @@ class ProjectService {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.message || "Failed to create the project");
+        throw new Error(
+          errorData.error ||
+            errorData.message ||
+            "Failed to create the project",
+        );
       }
 
       return await response.json();
@@ -56,7 +60,9 @@ class ProjectService {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.message || "Failed to load the project");
+        throw new Error(
+          errorData.error || errorData.message || "Failed to load the project",
+        );
       }
 
       return await response.json();
@@ -75,7 +81,9 @@ class ProjectService {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.message || "Failed to load projects");
+        throw new Error(
+          errorData.error || errorData.message || "Failed to load projects",
+        );
       }
 
       return await response.json();
@@ -104,7 +112,11 @@ class ProjectService {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.message || "Failed to update the project");
+        throw new Error(
+          errorData.error ||
+            errorData.message ||
+            "Failed to update the project",
+        );
       }
 
       return await response.json();
@@ -130,9 +142,7 @@ class ProjectService {
       if (!response.ok) {
         const errorData = await response.json();
         throw new Error(
-          errorData.error ||
-            errorData.message ||
-            "Failed to update the status",
+          errorData.error || errorData.message || "Failed to update the status",
         );
       }
 
@@ -151,7 +161,11 @@ class ProjectService {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.message || "Failed to delete the project");
+        throw new Error(
+          errorData.error ||
+            errorData.message ||
+            "Failed to delete the project",
+        );
       }
 
       return projectId;

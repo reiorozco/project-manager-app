@@ -23,17 +23,19 @@ Sign in with any of the accounts below to explore the app. Each one lands on a d
 | Client | `client@demo.com` | `demo1234` |
 | Designer | `designer@demo.com` | `demo1234` |
 
+The demo accounts are shared, so they are protected server-side: they can browse, create and edit, but cannot delete projects or files, or change their password, email or profile. Register your own account to try everything.
+
 ## Tech Stack
 
 - **Framework** — [Next.js 16](https://nextjs.org/) (App Router, React Server Components)
 - **Language** — TypeScript 5, React 19
 - **Styling** — Tailwind CSS v4, [shadcn/ui](https://ui.shadcn.com/) (new-york), Lucide icons
-- **ORM** — Prisma 6
+- **ORM** — Prisma 7 (`@prisma/adapter-pg` driver adapter, configured in `prisma.config.ts`)
 - **Database** — Vercel Postgres (Neon)
 - **Auth** — Better Auth (self-hosted)
 - **Storage** — Vercel Blob
 - **Data fetching** — TanStack React Query 5
-- **Forms & validation** — React Hook Form + Zod
+- **Forms & validation** — React Hook Form + Zod (forms and API request bodies)
 
 ## Key Features
 
@@ -64,7 +66,7 @@ Sign in with any of the accounts below to explore the app. Each one lands on a d
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 22+
 - A [Vercel](https://vercel.com/) account with Postgres (Neon) and Blob storage provisioned
 
 ### 1. Install dependencies
@@ -88,6 +90,9 @@ BLOB_READ_WRITE_TOKEN=
 # Better Auth configuration
 BETTER_AUTH_SECRET=
 BETTER_AUTH_URL=
+
+# Optional: comma-separated shared demo accounts (defaults to the three above)
+DEMO_ACCOUNT_EMAILS=
 ```
 
 Pull environment variables from Vercel:
@@ -99,9 +104,11 @@ vercel env pull
 ### 3. Set up the database
 
 ```bash
-npx prisma generate   # generate the Prisma client
+npx prisma generate   # generate the Prisma client (also runs on npm install)
 npx prisma db push    # sync the schema to your database
 ```
+
+> The deployed schema is managed with `db push`: `prisma/migrations` stops before the Better Auth tables (`Session`, `Account`, `Verification`), so do not rely on `prisma migrate deploy` until a baseline migration is added.
 
 ### 4. Run the app
 
@@ -109,24 +116,28 @@ npx prisma db push    # sync the schema to your database
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). For a production build, run `npm run build` followed by `npm run start`.
+Open [http://localhost:3000](http://localhost:3000). For a production build, run `npm run build` followed by `npm run start`. Lint with `npm run lint` (ESLint CLI) and type-check with `npx tsc --noEmit`; CI runs both plus a build on every push and pull request.
 
 ## Project Structure
 
 ```
 app/
-  api/              # Route handlers (projects, files, status, designers)
-  auth/             # Login, register, callback/confirm routes, auth context
+  api/              # Route handlers (projects, files, status, upload, designers)
+  auth/             # Login and register pages, auth context
   components/       # Feature UI (dashboard, forms, projects, navbar, theme)
   projects/         # Project routes + colocated hooks and utils
   globals.css       # OKLCH design tokens and Tailwind theme
 components/ui/      # shadcn/ui primitives
 lib/
   services/         # Application/authorization service layer
+  validation/       # Zod schemas for API request bodies
+  api.ts            # Shared API error handling and body parsing
+  demo-accounts.ts  # Shared demo account rules
+  file-paths.ts     # Per-user Blob upload paths
   auth.ts           # Better Auth server setup
   auth-client.ts    # Better Auth client setup
   prisma.ts         # Prisma client singleton
 prisma/
   schema.prisma     # User, Project, File models + enums
-middleware.ts       # Session refresh / route protection
+proxy.ts            # Route protection (Next.js 16 proxy, formerly middleware)
 ```

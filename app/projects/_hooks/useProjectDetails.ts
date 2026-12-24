@@ -66,7 +66,9 @@ export const useProjectDetails = (projectId: string) => {
   // Mutation to download files
   const downloadFileMutation = useMutation({
     mutationFn: async (file: PrismaFile): Promise<void> => {
-      const response = await fetch(`/api/files/${encodeURIComponent(file.path)}`);
+      const response = await fetch(
+        `/api/projects/${file.projectId}/files/${file.id}`,
+      );
       if (!response.ok) throw new Error("Failed to download file");
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);

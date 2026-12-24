@@ -2,6 +2,8 @@
 import { Prisma, ProjectStatus, UserRole } from "@/generated/prisma";
 import prisma from "@/lib/prisma";
 import { del } from "@vercel/blob";
+import { DEMO_ACCOUNT_MESSAGES, isDemoAccount } from "@/lib/demo-accounts";
+import { isUploadPath, isUserUploadPath } from "@/lib/file-paths";
 
 /**
  * Types and interfaces
@@ -30,10 +32,17 @@ export interface ProjectIncludeOptions {
 /**
  * Error handling
  */
+/**
+ * Expected business-rule failure. Its message is safe to show to the client;
+ * `status` is the HTTP status the API should answer with.
+ */
 export class ProjectServiceError extends Error {
-  constructor(message: string) {
+  readonly status: number;
+
+  constructor(message: string, status = 403) {
     super(message);
     this.name = "ProjectServiceError";
+    this.status = status;
   }
 }
 
@@ -80,6 +89,21 @@ export async function getUserRole(userId: string) {
   });
 
   return user?.role || null;
+}
+
+/**
+ * Refuse destructive operations for the shared demo accounts, so the public
+ * demo stays browsable for every visitor.
+ */
+async function assertNotDemoAccount(userId: string, message: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { email: true },
+  });
+
+  if (isDemoAccount(user?.email)) {
+    throw new ProjectServiceError(message);
+  }
 }
 
 /**
@@ -289,7 +313,7 @@ export async function getProjectById(projectId: string, userId: string) {
   });
 
   if (!project) {
-    throw new ProjectServiceError("Project not found");
+    throw new ProjectServiceError("Project not found", 404);
   }
 
   return project;
@@ -310,14 +334,28 @@ async function canCreateProjects(userId: string): Promise<boolean> {
 }
 
 /**
+ * Ensure every file path points into the caller's own upload prefix, so a
+ * client cannot attach (and later download or delete) someone else's blob.
+ */
+function assertOwnUploads(files: FileUpload[], userId: string) {
+  const invalid = files.some((file) => !isUserUploadPath(file.path, userId));
+  if (invalid) {
+    throw new ProjectServiceError("Invalid file path", 400);
+  }
+}
+
+/**
  * Create file objects for Prisma create operation
  * @param files - Array of file uploads
+ * @param userId - The ID of the user who uploaded the files
  * @returns Prisma create object for files or undefined if no files
  */
-function createFileObjects(files?: FileUpload[]) {
+function createFileObjects(files: FileUpload[] | undefined, userId: string) {
   if (!files || files.length === 0) {
     return undefined;
   }
+
+  assertOwnUploads(files, userId);
 
   return {
     create: files.map((file) => ({
@@ -352,7 +390,7 @@ export async function createProject(data: CreateProjectInput) {
       status: data.status,
       dueDate: data.dueDate ? new Date(data.dueDate) : undefined,
       createdBy: { connect: { id: data.userId } },
-      files: createFileObjects(data.files),
+      files: createFileObjects(data.files, data.userId),
     },
     include: getProjectInclude(),
   });
@@ -386,11 +424,47 @@ function createAssignedToObject(assignedToId?: string | null) {
 }
 
 /**
+ * Enforce the assignment rule server-side: only a Project Manager can change
+ * who a project is assigned to, and only to a Designer. Re-sending the
+ * current assignee (e.g. a Client saving the edit form) is a no-op.
+ */
+async function assertCanAssign(
+  projectId: string,
+  userId: string,
+  assignedToId: string | null,
+) {
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { assignedToId: true },
+  });
+
+  const nextAssigneeId = assignedToId || null;
+  if (!project || project.assignedToId === nextAssigneeId) {
+    return;
+  }
+
+  const userRole = await getUserRole(userId);
+  if (userRole !== UserRole.PROJECT_MANAGER) {
+    throw new ProjectServiceError("Only a project manager can assign projects");
+  }
+
+  if (nextAssigneeId) {
+    const assigneeRole = await getUserRole(nextAssigneeId);
+    if (assigneeRole !== UserRole.DESIGNER) {
+      throw new ProjectServiceError(
+        "Projects can only be assigned to designers",
+        400,
+      );
+    }
+  }
+}
+
+/**
  * Create update data object for Prisma
  * @param data - Update project input data
  * @returns Prisma update data object
  */
-function createProjectUpdateData(data: UpdateProjectInput) {
+function createProjectUpdateData(data: UpdateProjectInput, userId: string) {
   return {
     ...(data.title && { title: data.title }),
     ...(data.description !== undefined && { description: data.description }),
@@ -401,7 +475,7 @@ function createProjectUpdateData(data: UpdateProjectInput) {
     ...(data.assignedToId !== undefined && {
       assignedTo: createAssignedToObject(data.assignedToId),
     }),
-    files: createFileObjects(data.files),
+    files: createFileObjects(data.files, userId),
   };
 }
 
@@ -426,7 +500,11 @@ export async function updateProject(
     );
   }
 
-  const updateData = createProjectUpdateData(data);
+  if (data.assignedToId !== undefined) {
+    await assertCanAssign(projectId, userId, data.assignedToId);
+  }
+
+  const updateData = createProjectUpdateData(data, userId);
 
   return prisma.project.update({
     where: { id: projectId },
@@ -442,7 +520,10 @@ export async function updateProject(
 async function deleteFilesFromStorage(files: { path: string }[]) {
   if (!files || files.length === 0) return;
   for (const file of files) {
-    await del(file.path);
+    // Defensive: never pass an unexpected value (e.g. a legacy row) to del().
+    if (isUploadPath(file.path)) {
+      await del(file.path);
+    }
   }
 }
 
@@ -462,6 +543,8 @@ export async function deleteProject(projectId: string, userId: string) {
     );
   }
 
+  await assertNotDemoAccount(userId, DEMO_ACCOUNT_MESSAGES.deleteProject);
+
   // First, get the project files to delete them from storage
   const project = await prisma.project.findUnique({
     where: { id: projectId },
@@ -469,7 +552,7 @@ export async function deleteProject(projectId: string, userId: string) {
   });
 
   if (!project) {
-    throw new ProjectServiceError("Project not found");
+    throw new ProjectServiceError("Project not found", 404);
   }
 
   // Delete files from Vercel Blob storage
@@ -503,8 +586,10 @@ export async function addFilesToProject(
   }
 
   if (!files || files.length === 0) {
-    throw new ProjectServiceError("No files were provided to add");
+    throw new ProjectServiceError("No files were provided to add", 400);
   }
+
+  assertOwnUploads(files, userId);
 
   return prisma.file.createMany({
     data: files.map((file) => ({
@@ -517,23 +602,51 @@ export async function addFilesToProject(
 }
 
 /**
+ * Get a file of a project if the user can view that project
+ * @param projectId - The ID of the project the file belongs to
+ * @param fileId - The ID of the file
+ * @param userId - The ID of the user requesting the file
+ * @returns The file record
+ * @throws ProjectServiceError if the file is not found or the user can't view it
+ */
+export async function getProjectFile(
+  projectId: string,
+  fileId: string,
+  userId: string,
+) {
+  // Permission first, so the response does not reveal whether a file exists.
+  const canView = await canViewProject(userId, projectId);
+  if (!canView) {
+    throw new ProjectServiceError(
+      "You don't have permission to view this file",
+    );
+  }
+
+  const file = await prisma.file.findFirst({
+    where: { id: fileId, projectId },
+  });
+
+  if (!file) {
+    throw new ProjectServiceError("File not found", 404);
+  }
+
+  return file;
+}
+
+/**
  * Remove a file from a project and delete it from storage
+ * @param projectId - The ID of the project the file belongs to
  * @param fileId - The ID of the file
  * @param userId - The ID of the user removing the file
  * @returns The deleted file
  * @throws ProjectServiceError if the user doesn't have permission or file not found
  */
-export async function removeFileFromProject(fileId: string, userId: string) {
-  const file = await prisma.file.findUnique({
-    where: { id: fileId },
-    include: { project: true },
-  });
-
-  if (!file) {
-    throw new ProjectServiceError("File not found");
-  }
-
-  const canManage = await canManageProject(userId, file.project.id);
+export async function removeFileFromProject(
+  projectId: string,
+  fileId: string,
+  userId: string,
+) {
+  const canManage = await canManageProject(userId, projectId);
 
   if (!canManage) {
     throw new ProjectServiceError(
@@ -541,26 +654,21 @@ export async function removeFileFromProject(fileId: string, userId: string) {
     );
   }
 
+  await assertNotDemoAccount(userId, DEMO_ACCOUNT_MESSAGES.deleteFile);
+
+  const file = await prisma.file.findFirst({
+    where: { id: fileId, projectId },
+  });
+
+  if (!file) {
+    throw new ProjectServiceError("File not found", 404);
+  }
+
   // Delete file from Vercel Blob storage
-  await del(file.path);
+  await deleteFilesFromStorage([file]);
 
   // Delete reference in the database
   return prisma.file.delete({
     where: { id: fileId },
-  });
-}
-
-/**
- * User management functions
- */
-
-/**
- * Get all designers in the system
- * @returns Array of designers with basic information
- */
-export async function getDesigners() {
-  return prisma.user.findMany({
-    where: { role: UserRole.DESIGNER },
-    select: { id: true, name: true, email: true },
   });
 }
