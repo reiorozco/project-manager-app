@@ -671,18 +671,3 @@ export async function removeFileFromProject(
     where: { id: fileId },
   });
 }
-
-/**
- * User management functions
- */
-
-/**
- * Get all designers in the system
- * @returns Array of designers with basic information
- */
-export async function getDesigners() {
-  return prisma.user.findMany({
-    where: { role: UserRole.DESIGNER },
-    select: { id: true, name: true, email: true },
-  });
-}
