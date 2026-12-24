@@ -3,6 +3,7 @@ import { Prisma, ProjectStatus, UserRole } from "@/generated/prisma";
 import prisma from "@/lib/prisma";
 import { del } from "@vercel/blob";
 import { DEMO_ACCOUNT_MESSAGES, isDemoAccount } from "@/lib/demo-accounts";
+import { isUploadPath, isUserUploadPath } from "@/lib/file-paths";
 
 /**
  * Types and interfaces
@@ -326,14 +327,28 @@ async function canCreateProjects(userId: string): Promise<boolean> {
 }
 
 /**
+ * Ensure every file path points into the caller's own upload prefix, so a
+ * client cannot attach (and later download or delete) someone else's blob.
+ */
+function assertOwnUploads(files: FileUpload[], userId: string) {
+  const invalid = files.some((file) => !isUserUploadPath(file.path, userId));
+  if (invalid) {
+    throw new ProjectServiceError("Invalid file path");
+  }
+}
+
+/**
  * Create file objects for Prisma create operation
  * @param files - Array of file uploads
+ * @param userId - The ID of the user who uploaded the files
  * @returns Prisma create object for files or undefined if no files
  */
-function createFileObjects(files?: FileUpload[]) {
+function createFileObjects(files: FileUpload[] | undefined, userId: string) {
   if (!files || files.length === 0) {
     return undefined;
   }
+
+  assertOwnUploads(files, userId);
 
   return {
     create: files.map((file) => ({
@@ -368,7 +383,7 @@ export async function createProject(data: CreateProjectInput) {
       status: data.status,
       dueDate: data.dueDate ? new Date(data.dueDate) : undefined,
       createdBy: { connect: { id: data.userId } },
-      files: createFileObjects(data.files),
+      files: createFileObjects(data.files, data.userId),
     },
     include: getProjectInclude(),
   });
@@ -406,7 +421,7 @@ function createAssignedToObject(assignedToId?: string | null) {
  * @param data - Update project input data
  * @returns Prisma update data object
  */
-function createProjectUpdateData(data: UpdateProjectInput) {
+function createProjectUpdateData(data: UpdateProjectInput, userId: string) {
   return {
     ...(data.title && { title: data.title }),
     ...(data.description !== undefined && { description: data.description }),
@@ -417,7 +432,7 @@ function createProjectUpdateData(data: UpdateProjectInput) {
     ...(data.assignedToId !== undefined && {
       assignedTo: createAssignedToObject(data.assignedToId),
     }),
-    files: createFileObjects(data.files),
+    files: createFileObjects(data.files, userId),
   };
 }
 
@@ -442,7 +457,7 @@ export async function updateProject(
     );
   }
 
-  const updateData = createProjectUpdateData(data);
+  const updateData = createProjectUpdateData(data, userId);
 
   return prisma.project.update({
     where: { id: projectId },
@@ -458,7 +473,10 @@ export async function updateProject(
 async function deleteFilesFromStorage(files: { path: string }[]) {
   if (!files || files.length === 0) return;
   for (const file of files) {
-    await del(file.path);
+    // Defensive: never pass an unexpected value (e.g. a legacy row) to del().
+    if (isUploadPath(file.path)) {
+      await del(file.path);
+    }
   }
 }
 
@@ -524,6 +542,8 @@ export async function addFilesToProject(
     throw new ProjectServiceError("No files were provided to add");
   }
 
+  assertOwnUploads(files, userId);
+
   return prisma.file.createMany({
     data: files.map((file) => ({
       filename: file.filename,
@@ -535,23 +555,58 @@ export async function addFilesToProject(
 }
 
 /**
- * Remove a file from a project and delete it from storage
+ * Get a file of a project if the user can view that project
+ * @param projectId - The ID of the project the file belongs to
  * @param fileId - The ID of the file
- * @param userId - The ID of the user removing the file
- * @returns The deleted file
- * @throws ProjectServiceError if the user doesn't have permission or file not found
+ * @param userId - The ID of the user requesting the file
+ * @returns The file record
+ * @throws ProjectServiceError if the file is not found or the user can't view it
  */
-export async function removeFileFromProject(fileId: string, userId: string) {
-  const file = await prisma.file.findUnique({
-    where: { id: fileId },
-    include: { project: true },
+export async function getProjectFile(
+  projectId: string,
+  fileId: string,
+  userId: string,
+) {
+  const file = await prisma.file.findFirst({
+    where: { id: fileId, projectId },
   });
 
   if (!file) {
     throw new ProjectServiceError("File not found");
   }
 
-  const canManage = await canManageProject(userId, file.project.id);
+  const canView = await canViewProject(userId, projectId);
+  if (!canView) {
+    throw new ProjectServiceError(
+      "You don't have permission to view this file",
+    );
+  }
+
+  return file;
+}
+
+/**
+ * Remove a file from a project and delete it from storage
+ * @param projectId - The ID of the project the file belongs to
+ * @param fileId - The ID of the file
+ * @param userId - The ID of the user removing the file
+ * @returns The deleted file
+ * @throws ProjectServiceError if the user doesn't have permission or file not found
+ */
+export async function removeFileFromProject(
+  projectId: string,
+  fileId: string,
+  userId: string,
+) {
+  const file = await prisma.file.findFirst({
+    where: { id: fileId, projectId },
+  });
+
+  if (!file) {
+    throw new ProjectServiceError("File not found");
+  }
+
+  const canManage = await canManageProject(userId, projectId);
 
   if (!canManage) {
     throw new ProjectServiceError(
@@ -562,7 +617,7 @@ export async function removeFileFromProject(fileId: string, userId: string) {
   await assertNotDemoAccount(userId, DEMO_ACCOUNT_MESSAGES.deleteFile);
 
   // Delete file from Vercel Blob storage
-  await del(file.path);
+  await deleteFilesFromStorage([file]);
 
   // Delete reference in the database
   return prisma.file.delete({

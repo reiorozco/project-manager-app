@@ -1,9 +1,16 @@
 import { upload } from "@vercel/blob/client";
 import { del } from "@vercel/blob";
 import { PrismaFilePreview } from "@/app/projects/_utils/types";
+import { getUserUploadPrefix } from "@/lib/file-paths";
+
+// Keep the blob name within the 255-character limit enforced by the server
+// (the UUID prefix takes 37), preserving the extension at the end.
+const MAX_SANITIZED_NAME_LENGTH = 150;
 
 function sanitizeFilename(name: string): string {
-  return name.replace(/[^a-zA-Z0-9._-]/g, "_");
+  return name
+    .replace(/[^a-zA-Z0-9._-]/g, "_")
+    .slice(-MAX_SANITIZED_NAME_LENGTH);
 }
 
 export class FileUploadService {
@@ -13,7 +20,7 @@ export class FileUploadService {
     projectId: string,
     fileId: string,
   ): Promise<PrismaFilePreview> {
-    const pathname = `projects/${userId}/${fileId}-${sanitizeFilename(file.name)}`;
+    const pathname = `${getUserUploadPrefix(userId)}${fileId}-${sanitizeFilename(file.name)}`;
 
     const blob = await upload(pathname, file, {
       access: "private",
