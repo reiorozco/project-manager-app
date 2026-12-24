@@ -614,19 +614,20 @@ export async function getProjectFile(
   fileId: string,
   userId: string,
 ) {
+  // Permission first, so the response does not reveal whether a file exists.
+  const canView = await canViewProject(userId, projectId);
+  if (!canView) {
+    throw new ProjectServiceError(
+      "You don't have permission to view this file",
+    );
+  }
+
   const file = await prisma.file.findFirst({
     where: { id: fileId, projectId },
   });
 
   if (!file) {
     throw new ProjectServiceError("File not found", 404);
-  }
-
-  const canView = await canViewProject(userId, projectId);
-  if (!canView) {
-    throw new ProjectServiceError(
-      "You don't have permission to view this file",
-    );
   }
 
   return file;
@@ -645,14 +646,6 @@ export async function removeFileFromProject(
   fileId: string,
   userId: string,
 ) {
-  const file = await prisma.file.findFirst({
-    where: { id: fileId, projectId },
-  });
-
-  if (!file) {
-    throw new ProjectServiceError("File not found", 404);
-  }
-
   const canManage = await canManageProject(userId, projectId);
 
   if (!canManage) {
@@ -662,6 +655,14 @@ export async function removeFileFromProject(
   }
 
   await assertNotDemoAccount(userId, DEMO_ACCOUNT_MESSAGES.deleteFile);
+
+  const file = await prisma.file.findFirst({
+    where: { id: fileId, projectId },
+  });
+
+  if (!file) {
+    throw new ProjectServiceError("File not found", 404);
+  }
 
   // Delete file from Vercel Blob storage
   await deleteFilesFromStorage([file]);
