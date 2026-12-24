@@ -417,6 +417,41 @@ function createAssignedToObject(assignedToId?: string | null) {
 }
 
 /**
+ * Enforce the assignment rule server-side: only a Project Manager can change
+ * who a project is assigned to, and only to a Designer. Re-sending the
+ * current assignee (e.g. a Client saving the edit form) is a no-op.
+ */
+async function assertCanAssign(
+  projectId: string,
+  userId: string,
+  assignedToId: string | null,
+) {
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { assignedToId: true },
+  });
+
+  const nextAssigneeId = assignedToId || null;
+  if (!project || project.assignedToId === nextAssigneeId) {
+    return;
+  }
+
+  const userRole = await getUserRole(userId);
+  if (userRole !== UserRole.PROJECT_MANAGER) {
+    throw new ProjectServiceError("Only a project manager can assign projects");
+  }
+
+  if (nextAssigneeId) {
+    const assigneeRole = await getUserRole(nextAssigneeId);
+    if (assigneeRole !== UserRole.DESIGNER) {
+      throw new ProjectServiceError(
+        "Projects can only be assigned to designers",
+      );
+    }
+  }
+}
+
+/**
  * Create update data object for Prisma
  * @param data - Update project input data
  * @returns Prisma update data object
@@ -455,6 +490,10 @@ export async function updateProject(
     throw new ProjectServiceError(
       "You don't have permission to edit this project",
     );
+  }
+
+  if (data.assignedToId !== undefined) {
+    await assertCanAssign(projectId, userId, data.assignedToId);
   }
 
   const updateData = createProjectUpdateData(data, userId);
