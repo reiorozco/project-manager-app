@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { get } from "@vercel/blob";
 import { auth } from "@/lib/auth";
+import { handleRouteError, jsonError } from "@/lib/api";
 import * as ProjectService from "@/lib/services/project-service";
 
 type Params = Promise<{ id: string; fileId: string }>;
@@ -15,34 +16,29 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Params },
 ) {
-  const session = await auth.api.getSession({ headers: request.headers });
-  if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  const { id: projectId, fileId } = await params;
-
-  let file;
   try {
-    file = await ProjectService.getProjectFile(
+    const { id: projectId, fileId } = await params;
+
+    const session = await auth.api.getSession({ headers: request.headers });
+    if (!session) {
+      return jsonError("Unauthorized", 401);
+    }
+
+    const file = await ProjectService.getProjectFile(
       projectId,
       fileId,
       session.user.id,
     );
-  } catch (error) {
-    const errorMessage =
-      error instanceof Error ? error.message : "Failed to load the file";
-    return NextResponse.json({ error: errorMessage }, { status: 403 });
-  }
 
-  try {
-    const result = await get(file.path, { access: "private" });
+    const result = await get(file.path, { access: "private" }).catch(
+      (error: unknown) => {
+        console.error("Error reading file from storage:", error);
+        return null;
+      },
+    );
 
     if (!result) {
-      return NextResponse.json(
-        { error: "File not available" },
-        { status: 404 },
-      );
+      return jsonError("File not available", 404);
     }
 
     return new NextResponse(result.stream, {
@@ -53,8 +49,8 @@ export async function GET(
         "X-Content-Type-Options": "nosniff",
       },
     });
-  } catch {
-    return NextResponse.json({ error: "File not available" }, { status: 404 });
+  } catch (error) {
+    return handleRouteError(error, "Error downloading file");
   }
 }
 
@@ -67,23 +63,16 @@ export async function DELETE(
 
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return jsonError("Unauthorized", 401);
     }
 
-    const userId = session.user.id;
-
-    try {
-      await ProjectService.removeFileFromProject(projectId, fileId, userId);
-      return NextResponse.json({ success: true });
-    } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to delete file.";
-
-      return NextResponse.json({ error: errorMessage }, { status: 403 });
-    }
+    await ProjectService.removeFileFromProject(
+      projectId,
+      fileId,
+      session.user.id,
+    );
+    return NextResponse.json({ success: true });
   } catch (error) {
-    const errorMessage =
-      error instanceof Error ? error.message : "Server error";
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return handleRouteError(error, "Error deleting file");
   }
 }

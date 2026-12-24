@@ -1,24 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { handleRouteError, jsonError, parseJsonBody } from "@/lib/api";
 import * as ProjectService from "@/lib/services/project-service";
+import { createProjectBodySchema } from "@/lib/validation/project-api";
 
 export async function GET(request: NextRequest) {
   try {
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return jsonError("Unauthorized", 401);
     }
 
-    const userId = session.user.id;
-    const projects = await ProjectService.getProjectsForUser(userId);
-
+    const projects = await ProjectService.getProjectsForUser(session.user.id);
     return NextResponse.json({ projects });
   } catch (error) {
-    const errorMessage =
-      error instanceof Error
-        ? error.message
-        : "Unknown error while loading projects";
-    return NextResponse.json({ error: errorMessage }, { status: 403 });
+    return handleRouteError(error, "Error loading projects");
   }
 }
 
@@ -26,45 +22,17 @@ export async function POST(request: NextRequest) {
   try {
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return jsonError("Unauthorized", 401);
     }
 
-    const userId = session.user.id;
-
-    let body;
-    try {
-      body = await request.json();
-    } catch (parseError) {
-      console.error("Error parsing JSON:", parseError);
-      return NextResponse.json(
-        { error: "Invalid JSON request format" },
-        { status: 400 },
-      );
-    }
-
-    if (!body.title) {
-      return NextResponse.json(
-        { error: "Project title is required" },
-        { status: 400 },
-      );
-    }
-
-    const files = body.files || [];
+    const body = await parseJsonBody(request, createProjectBodySchema);
     const project = await ProjectService.createProject({
-      title: body.title,
-      description: body.description,
-      status: body.status,
-      dueDate: body.dueDate,
-      userId,
-      files,
+      ...body,
+      userId: session.user.id,
     });
 
     return NextResponse.json({ project }, { status: 201 });
   } catch (error) {
-    const errorMessage =
-      error instanceof Error
-        ? error.message
-        : "Unknown error while creating the project";
-    return NextResponse.json({ error: errorMessage }, { status: 403 });
+    return handleRouteError(error, "Error creating project");
   }
 }

@@ -32,10 +32,17 @@ export interface ProjectIncludeOptions {
 /**
  * Error handling
  */
+/**
+ * Expected business-rule failure. Its message is safe to show to the client;
+ * `status` is the HTTP status the API should answer with.
+ */
 export class ProjectServiceError extends Error {
-  constructor(message: string) {
+  readonly status: number;
+
+  constructor(message: string, status = 403) {
     super(message);
     this.name = "ProjectServiceError";
+    this.status = status;
   }
 }
 
@@ -306,7 +313,7 @@ export async function getProjectById(projectId: string, userId: string) {
   });
 
   if (!project) {
-    throw new ProjectServiceError("Project not found");
+    throw new ProjectServiceError("Project not found", 404);
   }
 
   return project;
@@ -333,7 +340,7 @@ async function canCreateProjects(userId: string): Promise<boolean> {
 function assertOwnUploads(files: FileUpload[], userId: string) {
   const invalid = files.some((file) => !isUserUploadPath(file.path, userId));
   if (invalid) {
-    throw new ProjectServiceError("Invalid file path");
+    throw new ProjectServiceError("Invalid file path", 400);
   }
 }
 
@@ -446,6 +453,7 @@ async function assertCanAssign(
     if (assigneeRole !== UserRole.DESIGNER) {
       throw new ProjectServiceError(
         "Projects can only be assigned to designers",
+        400,
       );
     }
   }
@@ -544,7 +552,7 @@ export async function deleteProject(projectId: string, userId: string) {
   });
 
   if (!project) {
-    throw new ProjectServiceError("Project not found");
+    throw new ProjectServiceError("Project not found", 404);
   }
 
   // Delete files from Vercel Blob storage
@@ -578,7 +586,7 @@ export async function addFilesToProject(
   }
 
   if (!files || files.length === 0) {
-    throw new ProjectServiceError("No files were provided to add");
+    throw new ProjectServiceError("No files were provided to add", 400);
   }
 
   assertOwnUploads(files, userId);
@@ -611,7 +619,7 @@ export async function getProjectFile(
   });
 
   if (!file) {
-    throw new ProjectServiceError("File not found");
+    throw new ProjectServiceError("File not found", 404);
   }
 
   const canView = await canViewProject(userId, projectId);
@@ -642,7 +650,7 @@ export async function removeFileFromProject(
   });
 
   if (!file) {
-    throw new ProjectServiceError("File not found");
+    throw new ProjectServiceError("File not found", 404);
   }
 
   const canManage = await canManageProject(userId, projectId);

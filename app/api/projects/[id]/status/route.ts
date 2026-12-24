@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ProjectStatus } from "@/generated/prisma";
 import { auth } from "@/lib/auth";
+import { handleRouteError, jsonError, parseJsonBody } from "@/lib/api";
 import * as ProjectService from "@/lib/services/project-service";
+import { updateStatusBodySchema } from "@/lib/validation/project-api";
 
 type Params = Promise<{ id: string }>;
 
@@ -14,33 +15,18 @@ export async function PATCH(
 
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return jsonError("Unauthorized", 401);
     }
 
-    const body = await request.json();
-    const status = body.status as ProjectStatus;
+    const { status } = await parseJsonBody(request, updateStatusBodySchema);
+    const project = await ProjectService.updateProjectStatus(
+      projectId,
+      session.user.id,
+      status,
+    );
 
-    if (!status || !Object.values(ProjectStatus).includes(status)) {
-      return NextResponse.json({ error: "Invalid status" }, { status: 400 });
-    }
-
-    try {
-      const project = await ProjectService.updateProjectStatus(
-        projectId,
-        session.user.id,
-        status,
-      );
-      return NextResponse.json({ project });
-    } catch (error) {
-      const errorMessage =
-        error instanceof Error
-          ? error.message
-          : "Unknown error while updating the status";
-      return NextResponse.json({ error: errorMessage }, { status: 403 });
-    }
+    return NextResponse.json({ project });
   } catch (error) {
-    const errorMessage =
-      error instanceof Error ? error.message : "Server error";
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return handleRouteError(error, "Error updating project status");
   }
 }

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { handleRouteError, jsonError, parseJsonBody } from "@/lib/api";
 import * as ProjectService from "@/lib/services/project-service";
+import { addFilesBodySchema } from "@/lib/validation/project-api";
 
 type Params = Promise<{ id: string }>;
 
@@ -9,47 +11,18 @@ export async function POST(
   { params }: { params: Params },
 ) {
   try {
-    const resolvedParams = await params;
-    const projectId = resolvedParams.id;
+    const { id: projectId } = await params;
 
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return jsonError("Unauthorized", 401);
     }
 
-    const userId = session.user.id;
+    const { files } = await parseJsonBody(request, addFilesBodySchema);
+    await ProjectService.addFilesToProject(projectId, session.user.id, files);
 
-    let body;
-    try {
-      body = await request.json();
-    } catch (parseError) {
-      console.error("Error parsing JSON:", parseError);
-      return NextResponse.json(
-        { error: "Invalid JSON request format" },
-        { status: 400 },
-      );
-    }
-
-    if (!body.files || !Array.isArray(body.files) || body.files.length === 0) {
-      return NextResponse.json(
-        { error: "No valid files were provided" },
-        { status: 400 },
-      );
-    }
-
-    try {
-      await ProjectService.addFilesToProject(projectId, userId, body.files);
-      return NextResponse.json({ success: true });
-    } catch (error) {
-      const errorMessage =
-        error instanceof Error
-          ? error.message
-          : "Unknown error while adding files to the project";
-      return NextResponse.json({ error: errorMessage }, { status: 403 });
-    }
+    return NextResponse.json({ success: true });
   } catch (error) {
-    const errorMessage =
-      error instanceof Error ? error.message : "Server error";
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return handleRouteError(error, "Error adding files to project");
   }
 }

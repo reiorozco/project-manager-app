@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { handleRouteError, jsonError, parseJsonBody } from "@/lib/api";
 import * as ProjectService from "@/lib/services/project-service";
+import { updateProjectBodySchema } from "@/lib/validation/project-api";
 
 type Params = Promise<{ id: string }>;
 
@@ -9,30 +11,20 @@ export async function GET(
   { params }: { params: Params },
 ) {
   try {
-    const resolvedParams = await params;
-    const projectId = resolvedParams.id;
+    const { id: projectId } = await params;
 
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return jsonError("Unauthorized", 401);
     }
 
-    const userId = session.user.id;
-
-    try {
-      const project = await ProjectService.getProjectById(projectId, userId);
-      return NextResponse.json({ project });
-    } catch (error) {
-      const errorMessage =
-        error instanceof Error
-          ? error.message
-          : "Unknown error while loading the project";
-      return NextResponse.json({ error: errorMessage }, { status: 403 });
-    }
+    const project = await ProjectService.getProjectById(
+      projectId,
+      session.user.id,
+    );
+    return NextResponse.json({ project });
   } catch (error) {
-    const errorMessage =
-      error instanceof Error ? error.message : "Server error";
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return handleRouteError(error, "Error loading project");
   }
 }
 
@@ -41,46 +33,23 @@ export async function PUT(
   { params }: { params: Params },
 ) {
   try {
-    const resolvedParams = await params;
-    const projectId = resolvedParams.id;
+    const { id: projectId } = await params;
 
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return jsonError("Unauthorized", 401);
     }
 
-    const userId = session.user.id;
-    const body = await request.json();
+    const body = await parseJsonBody(request, updateProjectBodySchema);
+    const project = await ProjectService.updateProject(
+      projectId,
+      session.user.id,
+      body,
+    );
 
-    if (!body.title) {
-      return NextResponse.json(
-        { error: "Title is required" },
-        { status: 400 },
-      );
-    }
-
-    try {
-      const project = await ProjectService.updateProject(projectId, userId, {
-        title: body.title,
-        description: body.description,
-        status: body.status,
-        dueDate: body.dueDate,
-        assignedToId: body.assignedToId,
-        files: body.files,
-      });
-
-      return NextResponse.json({ project });
-    } catch (error) {
-      const errorMessage =
-        error instanceof Error
-          ? error.message
-          : "Unknown error while updating the project";
-      return NextResponse.json({ error: errorMessage }, { status: 403 });
-    }
+    return NextResponse.json({ project });
   } catch (error) {
-    const errorMessage =
-      error instanceof Error ? error.message : "Server error";
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return handleRouteError(error, "Error updating project");
   }
 }
 
@@ -89,29 +58,16 @@ export async function DELETE(
   { params }: { params: Params },
 ) {
   try {
-    const resolvedParams = await params;
-    const projectId = resolvedParams.id;
+    const { id: projectId } = await params;
 
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return jsonError("Unauthorized", 401);
     }
 
-    const userId = session.user.id;
-
-    try {
-      await ProjectService.deleteProject(projectId, userId);
-      return NextResponse.json({ success: true });
-    } catch (error) {
-      const errorMessage =
-        error instanceof Error
-          ? error.message
-          : "Unknown error while deleting the project";
-      return NextResponse.json({ error: errorMessage }, { status: 403 });
-    }
+    await ProjectService.deleteProject(projectId, session.user.id);
+    return NextResponse.json({ success: true });
   } catch (error) {
-    const errorMessage =
-      error instanceof Error ? error.message : "Server error";
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return handleRouteError(error, "Error deleting project");
   }
 }
