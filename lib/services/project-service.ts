@@ -2,6 +2,7 @@
 import { Prisma, ProjectStatus, UserRole } from "@/generated/prisma";
 import prisma from "@/lib/prisma";
 import { del } from "@vercel/blob";
+import { DEMO_ACCOUNT_MESSAGES, isDemoAccount } from "@/lib/demo-accounts";
 
 /**
  * Types and interfaces
@@ -80,6 +81,21 @@ export async function getUserRole(userId: string) {
   });
 
   return user?.role || null;
+}
+
+/**
+ * Refuse destructive operations for the shared demo accounts, so the public
+ * demo stays browsable for every visitor.
+ */
+async function assertNotDemoAccount(userId: string, message: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { email: true },
+  });
+
+  if (isDemoAccount(user?.email)) {
+    throw new ProjectServiceError(message);
+  }
 }
 
 /**
@@ -462,6 +478,8 @@ export async function deleteProject(projectId: string, userId: string) {
     );
   }
 
+  await assertNotDemoAccount(userId, DEMO_ACCOUNT_MESSAGES.deleteProject);
+
   // First, get the project files to delete them from storage
   const project = await prisma.project.findUnique({
     where: { id: projectId },
@@ -540,6 +558,8 @@ export async function removeFileFromProject(fileId: string, userId: string) {
       "You don't have permission to delete this file",
     );
   }
+
+  await assertNotDemoAccount(userId, DEMO_ACCOUNT_MESSAGES.deleteFile);
 
   // Delete file from Vercel Blob storage
   await del(file.path);

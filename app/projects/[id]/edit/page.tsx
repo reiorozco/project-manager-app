@@ -72,7 +72,8 @@ export default function EditProjectPage({ params }: ProjectParams) {
       );
 
       if (!response.ok) {
-        throw new Error("Failed to delete file");
+        const errorData = await response.json().catch(() => null);
+        throw new Error(errorData?.error || "Failed to delete file");
       }
 
       return fileId;

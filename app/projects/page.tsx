@@ -2,13 +2,14 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search, SearchX } from "lucide-react";
+import { AlertCircle, Search, SearchX } from "lucide-react";
 import { ProjectStatus } from "@/generated/prisma";
 import {
   PROJECT_STATUS_ORDER,
   ROUTES,
   STATUS_DISPLAY_MAP,
 } from "@/lib/constants";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -36,6 +37,7 @@ type SortKey = "recent" | "title" | "status";
 export default function ProjectsPage() {
   const router = useRouter();
   const [projectToDelete, setProjectToDelete] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [sort, setSort] = useState<SortKey>("recent");
@@ -84,9 +86,14 @@ export default function ProjectsPage() {
   const handleDeleteConfirm = () => {
     if (!projectToDelete) return;
 
+    setDeleteError(null);
     deleteProject(projectToDelete, {
       onSuccess: () => {
         setProjectToDelete(null);
+      },
+      onError: (message) => {
+        setProjectToDelete(null);
+        setDeleteError(message);
       },
     });
   };
@@ -120,6 +127,13 @@ export default function ProjectsPage() {
           </Button>
         )}
       </div>
+
+      {deleteError && (
+        <Alert variant="destructive" className="mb-6">
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription>{deleteError}</AlertDescription>
+        </Alert>
+      )}
 
       {hasProjects && (
         <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center">
