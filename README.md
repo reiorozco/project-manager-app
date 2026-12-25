@@ -104,11 +104,11 @@ vercel env pull
 ### 3. Set up the database
 
 ```bash
-npx prisma generate   # generate the Prisma client (also runs on npm install)
-npx prisma db push    # sync the schema to your database
+npx prisma generate         # generate the Prisma client (also runs on npm install)
+npx prisma migrate deploy   # apply prisma/migrations to your database
 ```
 
-> The deployed schema is managed with `db push`: `prisma/migrations` stops before the Better Auth tables (`Session`, `Account`, `Verification`), so do not rely on `prisma migrate deploy` until a baseline migration is added.
+> Schema changes go through `npx prisma migrate dev --name <change>` (creates a migration) and `npx prisma migrate deploy` against production. `prisma/migrations/0_init` is a baseline of the full schema, including the Better Auth tables, marked as applied in production on 2026-12-25 with `prisma migrate resolve`. Don't use `db push` against production: it bypasses the migration history.
 
 ### 4. Run the app
 
